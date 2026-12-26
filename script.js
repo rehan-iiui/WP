@@ -64,6 +64,8 @@ function save() {
 }
 
 function commit() {
+  slipping = new Set();
+  $("slip-report").textContent = "";
   save();
   render();
 }
@@ -371,6 +373,69 @@ function applyView() {
   $("map-content").setAttribute("transform", `translate(${view.x} ${view.y}) scale(${view.scale})`);
 }
 
+let selectedId = null;
+let slipping = new Set();
+
+// First click selects a task, a second click opens it
+function pick(id) {
+  if (selectedId === id) return openTask(id);
+  selectedId = id;
+  slipping = new Set();
+  $("slip-report").textContent = "";
+  renderMap();
+  $("map-content").querySelector(`[data-id="${CSS.escape(id)}"]`).focus();
+}
+
+// Finish day of every task, counted in days from today
+function schedule(lateId, lateDays = 0) {
+  const ends = new Map();
+  const endOf = (task, seen = new Set()) => {
+    if (ends.has(task.id)) return ends.get(task.id);
+    if (seen.has(task.id)) return 0;
+    seen.add(task.id);
+    const start = Math.max(0, ...task.depends.map(findTask).filter(Boolean).map((t) => endOf(t, seen)));
+    const own = task.status === "done" ? 0 : task.effort + (task.id === lateId ? lateDays : 0);
+    ends.set(task.id, start + own);
+    return start + own;
+  };
+  project().tasks.forEach((t) => endOf(t));
+  return ends;
+}
+
+function dateAfter(days) {
+  const date = new Date();
+  date.setDate(date.getDate() + Math.ceil(days));
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function simulateSlip() {
+  const task = findTask(selectedId);
+  const days = Number($("slip-days").value);
+  if (!task || !(days > 0)) {
+    $("slip-report").textContent = "Select a task and enter the number of days late.";
+    return;
+  }
+  const before = schedule();
+  const after = schedule(task.id, days);
+  const delayed = project().tasks.filter((t) => t.status !== "done" && after.get(t.id) > before.get(t.id));
+  slipping = new Set(delayed.map((t) => t.id));
+
+  const oldEnd = Math.max(0, ...before.values());
+  const newEnd = Math.max(0, ...after.values());
+  const others = delayed.filter((t) => t.id !== task.id).map((t) => t.title);
+  let report = others.length ? `Also delayed: ${others.join(", ")}. ` : "No other task is delayed. ";
+  report += newEnd > oldEnd
+    ? `The project finishes ${newEnd - oldEnd} day(s) later, on ${dateAfter(newEnd)}.`
+    : "The finish date stays the same.";
+  const { deadline } = project();
+  if (deadline && dateAfter(newEnd) > deadline) report += " That is after your deadline.";
+  renderMap();
+  $("slip-report").textContent = report;
+}
+
+$("slip-btn").addEventListener("click", simulateSlip);
+
 function renderMap() {
   const pos = positions();
   const best = bestTask();
@@ -394,7 +459,9 @@ function renderMap() {
 
     const status = statusOf(task);
     const group = svg("g", {
-      class: `node ${status}${best && best.id === task.id ? " best" : ""}`,
+      class: `node ${status}${best && best.id === task.id ? " best" : ""}${slipping.has(task.id) ? " slipping" : ""}`,
+      "data-id": task.id,
+      "aria-pressed": task.id === selectedId,
       transform: `translate(${to.x} ${to.y})`,
       tabindex: 0,
       role: "button",
@@ -406,17 +473,20 @@ function renderMap() {
       svg("rect", { width: NODE_W, height: NODE_H, rx: 6 }),
       svg("text", { x: 12, y: 31 }, short)
     );
-    group.addEventListener("click", () => openTask(task.id));
+    if (task.id === selectedId) group.querySelector("rect").style.fill = "var(--line)";
+    group.addEventListener("click", () => pick(task.id));
     group.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
-      openTask(task.id);
+      pick(task.id);
     });
     nodes.push(group);
   }
 
   $("map-content").replaceChildren(...edges, ...nodes);
   applyView();
+  const chosen = findTask(selectedId);
+  $("slip-btn").disabled = !chosen || chosen.status === "done";
 }
 
 function zoom(factor) {
