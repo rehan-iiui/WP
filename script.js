@@ -114,6 +114,13 @@ function renderList() {
   const shown = project().tasks.filter((t) =>
     t.title.toLowerCase().includes(query) && (filter === "all" || statusOf(t) === filter));
 
+  const sorters = {
+    due: (a, b) => (a.due || "9999").localeCompare(b.due || "9999"),
+    effort: (a, b) => a.effort - b.effort,
+    unlocks: (a, b) => unlockCount(b) - unlockCount(a)
+  };
+  if (sorters[sortSelect.value]) shown.sort(sorters[sortSelect.value]);
+
   $("task-list").replaceChildren(...shown.map((t) => {
     const status = statusOf(t);
     const item = el("li", undefined, `task-item ${status}`);
@@ -163,6 +170,7 @@ function render() {
   const root = document.documentElement;
   root.dataset.theme = state.theme;
   $("theme-btn").setAttribute("aria-pressed", String(state.theme === "dark"));
+  weekendBox.checked = Boolean(p.skipWeekends);
 
   $("project-select").replaceChildren(
     ...state.projects.map((x) => new Option(x.name, x.id, false, x.id === p.id)));
@@ -287,6 +295,14 @@ $("quick-add-form").addEventListener("submit", (event) => {
 
 $("delete-task-btn").addEventListener("click", () => {
   const p = project();
+  const index = p.tasks.findIndex((t) => t.id === editingId);
+  deleted = {
+    projectId: p.id,
+    index,
+    task: p.tasks[index],
+    followers: p.tasks.filter((t) => t.depends.includes(editingId)).map((t) => t.id)
+  };
+  undoButton.hidden = false;
   p.tasks = p.tasks.filter((t) => t.id !== editingId);
   p.tasks.forEach((t) => (t.depends = t.depends.filter((id) => id !== editingId)));
   $("task-dialog").close();
@@ -462,7 +478,12 @@ function schedule(lateId, lateDays = 0) {
 
 function dateAfter(days) {
   const date = new Date();
-  date.setDate(date.getDate() + Math.ceil(days));
+  let left = Math.ceil(days);
+  while (left > 0) {
+    date.setDate(date.getDate() + 1);
+    const weekend = date.getDay() === 0 || date.getDay() === 6;
+    if (!(project().skipWeekends && weekend)) left -= 1;
+  }
   const pad = (n) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
@@ -659,3 +680,113 @@ fitButton.type = "button";
 fitButton.addEventListener("click", fitMap);
 $("zoom-reset-btn").after(fitButton);
 
+// ---------- Undo delete ----------
+let deleted = null;
+const undoButton = el("button", "Undo delete");
+undoButton.type = "button";
+undoButton.hidden = true;
+$("stop-work-btn").before(undoButton);
+
+undoButton.addEventListener("click", () => {
+  const owner = deleted && state.projects.find((p) => p.id === deleted.projectId);
+  if (owner) {
+    owner.tasks.splice(deleted.index, 0, deleted.task);
+    owner.tasks
+      .filter((t) => deleted.followers.includes(t.id))
+      .forEach((t) => t.depends.push(deleted.task.id));
+    state.currentId = owner.id;
+  }
+  deleted = null;
+  undoButton.hidden = true;
+  commit();
+});
+
+// ---------- Sort the task list ----------
+const sortSelect = el("select");
+sortSelect.setAttribute("aria-label", "Sort tasks");
+sortSelect.append(
+  new Option("Order added", "added"),
+  new Option("Due date", "due"),
+  new Option("Shortest first", "effort"),
+  new Option("Unlocks the most", "unlocks")
+);
+sortSelect.addEventListener("change", renderList);
+$("filter-select").after(sortSelect);
+
+// ---------- Duplicate project ----------
+projectButton("Duplicate", () => {
+  const source = project();
+  const ids = new Map(source.tasks.map((t) => [t.id, uid()]));
+  const copy = {
+    ...newProject(`${source.name} (copy)`),
+    objective: source.objective,
+    deadline: source.deadline,
+    skipWeekends: source.skipWeekends,
+    tasks: source.tasks.map((t) => ({
+      ...t,
+      id: ids.get(t.id),
+      status: "todo",
+      due: "",
+      depends: t.depends.map((id) => ids.get(id)).filter(Boolean)
+    }))
+  };
+  state.projects.push(copy);
+  state.currentId = copy.id;
+  commit();
+});
+
+// ---------- Spreadsheet export ----------
+function toCsv() {
+  const cell = (value) => {
+    let text = String(value ?? "");
+    if (/^[=+\-@]/.test(text)) text = `'${text}`; // stop spreadsheets running it as a formula
+    return `"${text.replaceAll('"', '""')}"`;
+  };
+  const rows = project().tasks.map((t) => [
+    t.title, statusOf(t), t.effort, t.due,
+    t.depends.map(findTask).filter(Boolean).map((other) => other.title).join("; "),
+    t.details
+  ]);
+  return [["Task", "Status", "Days", "Due", "Waits for", "Details"], ...rows]
+    .map((row) => row.map(cell).join(",")).join("\r\n");
+}
+
+const csvButton = el("button", "Export CSV");
+csvButton.type = "button";
+csvButton.addEventListener("click", () => {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob(["\ufeff" + toCsv()], { type: "text/csv" }));
+  link.download = "warboard-tasks.csv";
+  link.click();
+  URL.revokeObjectURL(link.href);
+});
+$("export-btn").after(csvButton);
+
+// ---------- Keyboard shortcuts ----------
+document.addEventListener("keydown", (event) => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (document.querySelector("dialog[open]")) return;
+  if (event.target.closest("input, textarea, select")) return;
+  const key = event.key.toLowerCase();
+  if (key === "n") $("quick-title").focus();
+  else if (key === "/") { $("tab-list").click(); $("search-input").focus(); }
+  else if (key === "f") { $("tab-map").click(); fitMap(); }
+  else return;
+  event.preventDefault();
+});
+
+// ---------- Skip weekends ----------
+const weekendBox = el("input");
+weekendBox.type = "checkbox";
+weekendBox.style.width = "auto";
+const weekendLabel = el("label");
+weekendLabel.append(weekendBox, " Skip weekends");
+$("edit-objective-btn").after(weekendLabel);
+weekendLabel.style.gridColumn = "1 / -1";
+
+weekendBox.addEventListener("change", () => {
+  project().skipWeekends = weekendBox.checked;
+  commit();
+});
+
+render();
