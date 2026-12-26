@@ -521,3 +521,55 @@ dialog::backdrop {
     height: 24rem;
   }
 }
+
+/* Button hover: blue gradient light */
+button,
+.file-btn {
+  position: relative;
+  isolation: isolate;
+  transition: color 0.2s, border-color 0.2s, box-shadow 0.25s, transform 0.15s;
+}
+
+button::before,
+.file-btn::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(125, 211, 252, 0.35), transparent 70%),
+    linear-gradient(135deg, #1e40af, #2563eb 55%, #0369a1);
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+
+/* Room for the lift and glow above the tabs */
+.tabs {
+  padding-top: 8px;
+}
+
+@media (hover: hover) {
+  button:hover:not(:disabled),
+  .file-btn:hover,
+  #delete-task-btn:hover {
+    color: #fff;
+    border-color: #38bdf8;
+    box-shadow: 0 0 16px rgba(56, 189, 248, 0.65);
+    transform: translateY(-2px);
+  }
+
+  button:hover:not(:disabled)::before,
+  .file-btn:hover::before {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  .file-btn,
+  button::before,
+  .file-btn::before {
+    transition: none;
+  }
+}
