@@ -133,7 +133,22 @@ function renderList() {
         item.style.borderLeftColor = "var(--danger)";
       }
     }
-    item.append(el("span", t.title), badge, edit);
+    const info = el("div");
+    info.style.marginRight = "auto";
+    info.append(el("div", t.title));
+    const waiting = t.depends.map(findTask)
+      .filter((other) => other && other.status !== "done")
+      .map((other) => other.title);
+    for (const line of [
+      t.details,
+      t.status !== "done" && waiting.length ? `Waiting for: ${waiting.join(", ")}` : ""
+    ]) {
+      if (!line) continue;
+      const extra = el("div", line, "badge");
+      extra.style.whiteSpace = "pre-wrap";
+      info.append(extra);
+    }
+    item.append(info, badge, edit);
     return item;
   }));
 
@@ -569,7 +584,7 @@ function renderMap() {
 }
 
 function zoom(factor) {
-  view.scale = Math.min(2.5, Math.max(0.3, view.scale * factor));
+  view.scale = Math.min(2.5, Math.max(0.1, view.scale * factor));
   applyView();
 }
 
@@ -580,20 +595,67 @@ $("zoom-reset-btn").addEventListener("click", () => {
   applyView();
 });
 
-let drag = null;
-$("map").addEventListener("pointerdown", (event) => {
-  if (event.target.closest(".node")) return;
-  drag = { x: event.clientX - view.x, y: event.clientY - view.y };
-  $("map").setPointerCapture(event.pointerId);
-});
-$("map").addEventListener("pointermove", (event) => {
-  if (!drag) return;
-  view.x = event.clientX - drag.x;
-  view.y = event.clientY - drag.y;
-  applyView();
-});
-for (const type of ["pointerup", "pointercancel"]) {
-  $("map").addEventListener(type, () => (drag = null));
+// Drag with one finger or the mouse, pinch with two fingers
+const pointers = new Map();
+let panning = false;
+
+function pointOnMap(event) {
+  const box = $("map").getBoundingClientRect();
+  return { x: event.clientX - box.left, y: event.clientY - box.top };
 }
 
-render();
+$("map").addEventListener("pointerdown", (event) => {
+  if (event.isPrimary) pointers.clear(); // forget any touch whose release was missed
+  pointers.set(event.pointerId, pointOnMap(event));
+  if (event.isPrimary) panning = !event.target.closest(".node");
+  if (!event.target.closest(".node")) $("map").setPointerCapture(event.pointerId);
+});
+
+$("map").addEventListener("pointermove", (event) => {
+  const last = pointers.get(event.pointerId);
+  if (!last) return;
+  const now = pointOnMap(event);
+
+  if (pointers.size === 2) {
+    const other = [...pointers].find(([id]) => id !== event.pointerId)[1];
+    const oldGap = Math.hypot(last.x - other.x, last.y - other.y);
+    const newGap = Math.hypot(now.x - other.x, now.y - other.y);
+    const scale = Math.min(2.5, Math.max(0.1, view.scale * (oldGap ? newGap / oldGap : 1)));
+    const factor = scale / view.scale;
+    // Keep the point between the fingers under the fingers
+    view.x = (now.x + other.x) / 2 - ((last.x + other.x) / 2 - view.x) * factor;
+    view.y = (now.y + other.y) / 2 - ((last.y + other.y) / 2 - view.y) * factor;
+    view.scale = scale;
+    applyView();
+  } else if (pointers.size === 1 && panning) {
+    view.x += now.x - last.x;
+    view.y += now.y - last.y;
+    applyView();
+  }
+
+  pointers.set(event.pointerId, now);
+});
+
+for (const type of ["pointerup", "pointercancel"]) {
+  $("map").addEventListener(type, (event) => {
+    pointers.delete(event.pointerId);
+    if (pointers.size === 1) panning = true;
+  });
+}
+
+function fitMap() {
+  const all = [...positions().values()];
+  const { clientWidth, clientHeight } = $("map");
+  if (!all.length || !clientWidth) return;
+  const width = Math.max(...all.map((p) => p.x)) + NODE_W;
+  const height = Math.max(...all.map((p) => p.y)) + NODE_H;
+  const scale = Math.max(0.1, Math.min(1, (clientWidth - 40) / width, (clientHeight - 40) / height));
+  view = { x: (clientWidth - width * scale) / 2, y: (clientHeight - height * scale) / 2, scale };
+  applyView();
+}
+
+const fitButton = el("button", "Fit to screen");
+fitButton.type = "button";
+fitButton.addEventListener("click", fitMap);
+$("zoom-reset-btn").after(fitButton);
+
