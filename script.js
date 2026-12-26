@@ -155,7 +155,18 @@ function renderList() {
       extra.style.whiteSpace = "pre-wrap";
       info.append(extra);
     }
-    item.append(info, badge, edit);
+    item.append(info, badge);
+    const step = { ready: ["Start", "active"], active: ["Done", "done"], done: ["Reopen", "todo"] }[status];
+    if (step) {
+      const move = el("button", step[0]);
+      move.type = "button";
+      move.addEventListener("click", () => {
+        t.status = step[1];
+        commit();
+      });
+      item.append(move);
+    }
+    item.append(edit);
     return item;
   }));
 
@@ -182,6 +193,7 @@ function render() {
   const percent = total ? Math.round((done / total) * 100) : 0;
   $("progress-bar").value = percent;
   $("progress-text").textContent = `${percent}%`;
+  renderBreakdown();
 
   for (const name of ["ready", "blocked", "active", "done"]) {
     $(`stat-${name}`).textContent = p.tasks.filter((t) => statusOf(t) === name).length;
@@ -568,6 +580,8 @@ function renderMap() {
       edges.push(svg("path", {
         class: "edge",
         "marker-end": "url(#arrow)",
+        "data-from": id,
+        "data-to": task.id,
         d: `M${x1} ${y1} C${x1 + 35} ${y1} ${to.x - 35} ${y2} ${to.x} ${y2}`
       }));
     }
@@ -599,6 +613,7 @@ function renderMap() {
   }
 
   $("map-content").replaceChildren(...edges, ...nodes);
+  highlightPath();
   applyView();
   const chosen = findTask(selectedId);
   $("slip-btn").disabled = !chosen || chosen.status === "done";
@@ -787,6 +802,103 @@ weekendLabel.style.gridColumn = "1 / -1";
 weekendBox.addEventListener("change", () => {
   project().skipWeekends = weekendBox.checked;
   commit();
+});
+
+// ---------- Progress breakdown ----------
+const breakdown = el("div");
+breakdown.style.cssText = "display:flex;height:0.8rem;margin-top:0.4rem;background:var(--line)";
+const tally = el("div", "", "badge");
+document.querySelector(".progress").append(breakdown, tally);
+
+function renderBreakdown() {
+  const colors = { done: "var(--ok)", active: "var(--active)", ready: "var(--accent)", blocked: "var(--muted)" };
+  const tasks = project().tasks;
+  breakdown.replaceChildren(...Object.entries(colors).map(([status, color]) => {
+    const count = tasks.filter((t) => statusOf(t) === status).length;
+    const part = el("div");
+    part.title = `${status}: ${count}`;
+    part.style.cssText = `flex:${count};background:${color}`;
+    return part;
+  }));
+  const done = tasks.filter((t) => t.status === "done").length;
+  tally.textContent = tasks.length && done === tasks.length
+    ? "All tasks done. Objective complete!"
+    : `${done} of ${tasks.length} tasks done`;
+}
+
+// ---------- Demo project ----------
+projectButton("Demo", () => {
+  const demo = newProject("Demo: launch a website");
+  demo.objective = "Launch my website";
+  const add = (title, effort, status, after = []) => {
+    const task = { id: uid(), title, effort, status, depends: after.map((t) => t.id) };
+    demo.tasks.push(task);
+    return task;
+  };
+  const plan = add("Plan pages", 1, "done");
+  const design = add("Design layout", 2, "active", [plan]);
+  const text = add("Write text", 2, "todo", [plan]);
+  const build = add("Build pages", 3, "todo", [design]);
+  const testing = add("Test on phones", 1, "todo", [build, text]);
+  add("Publish", 0.5, "todo", [testing]);
+  state.projects.push(demo);
+  state.currentId = demo.id;
+  commit();
+  fitMap();
+});
+
+// ---------- Critical path ----------
+let showCritical = false;
+
+const criticalButton = el("button", "Show critical path");
+criticalButton.type = "button";
+$("slip-btn").before(criticalButton);
+
+const pathReport = el("p");
+pathReport.setAttribute("role", "status");
+pathReport.style.fontWeight = "600";
+$("slip-report").before(pathReport);
+
+// The longest chain of unfinished work, which sets the finish date
+function criticalPath(ends) {
+  const latest = (tasks) => tasks.filter(Boolean).sort((a, b) => ends.get(b.id) - ends.get(a.id))[0];
+  const seen = new Set();
+  const path = [];
+  let task = latest(project().tasks);
+  while (task && !seen.has(task.id)) {
+    seen.add(task.id);
+    if (task.status !== "done") path.unshift(task);
+    task = latest(task.depends.map(findTask));
+  }
+  return path;
+}
+
+function highlightPath() {
+  pathReport.textContent = "";
+  if (!showCritical) return;
+  const ends = schedule();
+  const path = criticalPath(ends);
+  if (!path.length) {
+    pathReport.textContent = "No unfinished tasks.";
+    return;
+  }
+  const ids = path.map((t) => t.id);
+  for (const item of $("map-content").children) {
+    const { id, from, to } = item.dataset;
+    const onPath = id
+      ? ids.includes(id)
+      : ids.includes(from) && ids.indexOf(to) === ids.indexOf(from) + 1;
+    item.style.opacity = onPath ? "1" : "0.25";
+  }
+  const names = path.map((t) => t.title).join(" → ");
+  const days = Math.max(...ends.values());
+  pathReport.textContent = `Longest chain: ${names} (${days} days). To finish sooner, this chain has to get shorter.`;
+}
+
+criticalButton.addEventListener("click", () => {
+  showCritical = !showCritical;
+  criticalButton.textContent = showCritical ? "Hide critical path" : "Show critical path";
+  renderMap();
 });
 
 render();
