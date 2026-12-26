@@ -4,7 +4,7 @@
 const $ = (id) => document.getElementById(id);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const STORAGE_KEY = "warboard-v1";
-a
+
 function el(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -46,6 +46,7 @@ function load() {
 
 let state = load();
 let editingId = null;
+const justSaved = new Set(); // projects whose note was written during this visit
 
 const project = () => state.projects.find((p) => p.id === state.currentId) || state.projects[0];
 const findTask = (id) => project().tasks.find((t) => t.id === id);
@@ -65,6 +66,7 @@ function save() {
 
 function commit() {
   slipping = new Set();
+  slipEnds = null;
   $("slip-report").textContent = "";
   save();
   render();
@@ -119,7 +121,19 @@ function renderList() {
     const edit = el("button", "Edit");
     edit.type = "button";
     edit.addEventListener("click", () => openTask(t.id));
-    item.append(el("span", t.title), el("span", `${label}, ${t.effort} d`, "badge"), edit);
+    const badge = el("span", `${label}, ${t.effort} d`, "badge");
+    if (t.due) {
+      const today = dateAfter(0);
+      const open = t.status !== "done";
+      const late = open && t.due < today;
+      const when = late ? "overdue since" : open && t.due === today ? "due today," : "due";
+      badge.textContent += `, ${when} ${t.due}`;
+      if (late) {
+        badge.style.color = "var(--danger)";
+        item.style.borderLeftColor = "var(--danger)";
+      }
+    }
+    item.append(el("span", t.title), badge, edit);
     return item;
   }));
 
@@ -158,7 +172,7 @@ function render() {
   fillOptions($("quick-depends"), p.tasks, [...$("quick-depends").selectedOptions].map((o) => o.value));
 
   const note = p.notes[0];
-  $("return-note").hidden = !note || p.noteSeen;
+  $("return-note").hidden = !note || p.noteSeen || justSaved.has(p.id);
   if (note) {
     $("return-doing").textContent = note.doing;
     $("return-broken").textContent = note.broken || "Nothing noted";
@@ -170,6 +184,7 @@ function render() {
 
   renderList();
   renderMap();
+  renderTimeline();
 }
 
 // ---------- Dialogs ----------
@@ -233,8 +248,9 @@ onSave("stop-dialog", () => {
   });
   project().noteSeen = false;
   $("stop-form").reset();
-  save(); // the note appears on your next visit
-  $("note-history").prepend(el("li", "Note saved."));
+  justSaved.add(project().id); // the note appears on your next visit
+  commit();
+  $("save-status").textContent = canSave ? "Note saved. See you next time." : $("save-status").textContent;
 });
 
 // ---------- Events ----------
@@ -273,6 +289,30 @@ $("new-project-btn").addEventListener("click", () => {
   const added = newProject(`Project ${state.projects.length + 1}`);
   state.projects.push(added);
   state.currentId = added.id;
+  commit();
+});
+
+// Rename and delete buttons, placed beside "New project"
+function projectButton(label, action) {
+  const button = el("button", label);
+  button.type = "button";
+  button.addEventListener("click", action);
+  document.querySelector(".project-switcher").append(button);
+}
+
+projectButton("Rename", () => {
+  const name = prompt("New project name", project().name);
+  if (!name || !name.trim()) return;
+  project().name = name.trim();
+  commit();
+});
+
+projectButton("Delete", () => {
+  if (!confirm(`Delete "${project().name}" and all its tasks and notes? This can't be undone.`)) return;
+  state.projects = state.projects.filter((p) => p.id !== state.currentId);
+  if (!state.projects.length) state.projects.push(newProject("My project"));
+  state.currentId = state.projects[0].id;
+  selectedId = null;
   commit();
 });
 
@@ -375,12 +415,15 @@ function applyView() {
 
 let selectedId = null;
 let slipping = new Set();
+let slipEnds = null; // schedule from the latest slip simulation
 
 // First click selects a task, a second click opens it
 function pick(id) {
   if (selectedId === id) return openTask(id);
   selectedId = id;
   slipping = new Set();
+  slipEnds = null;
+  renderTimeline();
   $("slip-report").textContent = "";
   renderMap();
   $("map-content").querySelector(`[data-id="${CSS.escape(id)}"]`).focus();
@@ -409,6 +452,40 @@ function dateAfter(days) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+function renderTimeline() {
+  const ends = slipEnds || schedule();
+  const total = Math.max(1, ...ends.values());
+  const open = project().tasks
+    .filter((t) => t.status !== "done")
+    .map((t) => {
+      const late = slipEnds && t.id === selectedId ? Number($("slip-days").value) : 0;
+      return { task: t, end: ends.get(t.id), length: t.effort + late };
+    })
+    .sort((a, b) => (a.end - a.length) - (b.end - b.length));
+
+  const rows = open.map(({ task, end, length }) => {
+    const row = el("div", undefined, "timeline-row");
+    const track = el("div", undefined, "timeline-track");
+    const bar = el("div", undefined, `timeline-bar${slipping.has(task.id) ? " slipping" : ""}`);
+    bar.style.left = `${((end - length) / total) * 100}%`;
+    bar.style.width = `${(length / total) * 100}%`;
+    const span = `${task.title}: ${dateAfter(end - length)} to ${dateAfter(end)}`;
+    bar.title = span;
+    bar.setAttribute("role", "img");
+    bar.setAttribute("aria-label", span);
+    track.append(bar);
+    row.append(el("span", task.title), track);
+    return row;
+  });
+
+  if (rows.length) {
+    rows.unshift(el("p", `Today to ${dateAfter(total)}. Point at a bar to see its dates.`));
+  } else {
+    rows.push(el("p", "No unfinished tasks to show."));
+  }
+  $("timeline").replaceChildren(...rows);
+}
+
 function simulateSlip() {
   const task = findTask(selectedId);
   const days = Number($("slip-days").value);
@@ -430,7 +507,9 @@ function simulateSlip() {
     : "The finish date stays the same.";
   const { deadline } = project();
   if (deadline && dateAfter(newEnd) > deadline) report += " That is after your deadline.";
+  slipEnds = after;
   renderMap();
+  renderTimeline();
   $("slip-report").textContent = report;
 }
 
