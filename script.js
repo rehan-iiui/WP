@@ -167,6 +167,7 @@ function render() {
     el("li", `${n.date}\nDoing: ${n.doing}\nBroken: ${n.broken || "Nothing noted"}\nNext: ${n.next}`)));
 
   renderList();
+  renderMap();
 }
 
 // ---------- Dialogs ----------
@@ -329,5 +330,121 @@ $("import-input").addEventListener("change", async (event) => {
   }
   event.target.value = "";
 });
+
+// ---------- Map ----------
+const NODE_W = 180;
+const NODE_H = 52;
+let view = { x: 20, y: 20, scale: 1 };
+
+function svg(tag, attrs = {}, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+// Column = length of the longest chain of tasks that must finish first
+function positions() {
+  const depth = new Map();
+  const depthOf = (task, seen = new Set()) => {
+    if (depth.has(task.id)) return depth.get(task.id);
+    if (seen.has(task.id)) return 0; // guards against loops in imported files
+    seen.add(task.id);
+    const before = task.depends.map(findTask).filter(Boolean);
+    const value = before.length ? 1 + Math.max(...before.map((t) => depthOf(t, seen))) : 0;
+    depth.set(task.id, value);
+    return value;
+  };
+
+  const rows = {};
+  const result = new Map();
+  for (const task of project().tasks) {
+    const column = depthOf(task);
+    const row = rows[column] || 0;
+    rows[column] = row + 1;
+    result.set(task.id, { x: column * (NODE_W + 70), y: row * (NODE_H + 28) });
+  }
+  return result;
+}
+
+function applyView() {
+  $("map-content").setAttribute("transform", `translate(${view.x} ${view.y}) scale(${view.scale})`);
+}
+
+function renderMap() {
+  const pos = positions();
+  const best = bestTask();
+  const edges = [];
+  const nodes = [];
+
+  for (const task of project().tasks) {
+    const to = pos.get(task.id);
+    for (const id of task.depends) {
+      const from = pos.get(id);
+      if (!from) continue;
+      const x1 = from.x + NODE_W;
+      const y1 = from.y + NODE_H / 2;
+      const y2 = to.y + NODE_H / 2;
+      edges.push(svg("path", {
+        class: "edge",
+        "marker-end": "url(#arrow)",
+        d: `M${x1} ${y1} C${x1 + 35} ${y1} ${to.x - 35} ${y2} ${to.x} ${y2}`
+      }));
+    }
+
+    const status = statusOf(task);
+    const group = svg("g", {
+      class: `node ${status}${best && best.id === task.id ? " best" : ""}`,
+      transform: `translate(${to.x} ${to.y})`,
+      tabindex: 0,
+      role: "button",
+      "aria-label": `${task.title}, ${status}`
+    });
+    const short = task.title.length > 22 ? `${task.title.slice(0, 21)}…` : task.title;
+    group.append(
+      svg("title", {}, task.title),
+      svg("rect", { width: NODE_W, height: NODE_H, rx: 6 }),
+      svg("text", { x: 12, y: 31 }, short)
+    );
+    group.addEventListener("click", () => openTask(task.id));
+    group.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      openTask(task.id);
+    });
+    nodes.push(group);
+  }
+
+  $("map-content").replaceChildren(...edges, ...nodes);
+  applyView();
+}
+
+function zoom(factor) {
+  view.scale = Math.min(2.5, Math.max(0.3, view.scale * factor));
+  applyView();
+}
+
+$("zoom-in-btn").addEventListener("click", () => zoom(1.2));
+$("zoom-out-btn").addEventListener("click", () => zoom(1 / 1.2));
+$("zoom-reset-btn").addEventListener("click", () => {
+  view = { x: 20, y: 20, scale: 1 };
+  applyView();
+});
+
+let drag = null;
+$("map").addEventListener("pointerdown", (event) => {
+  if (event.target.closest(".node")) return;
+  drag = { x: event.clientX - view.x, y: event.clientY - view.y };
+  $("map").setPointerCapture(event.pointerId);
+});
+$("map").addEventListener("pointermove", (event) => {
+  if (!drag) return;
+  view.x = event.clientX - drag.x;
+  view.y = event.clientY - drag.y;
+  applyView();
+});
+for (const type of ["pointerup", "pointercancel"]) {
+  $("map").addEventListener(type, () => (drag = null));
+}
 
 render();
