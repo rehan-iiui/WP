@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Warboard: plan your next best move</title>
+  <meta name="description" content="A project planner that shows what to do next and what breaks if a task slips.">
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">♜</span>
+      <span class="brand-name">Warboard</span>
+    </div>
+    <div class="project-switcher">
+      <label for="project-select">Project</label>
+      <select id="project-select"></select>
+      <button type="button" id="new-project-btn">New project</button>
+    </div>
+    <div class="topbar-actions">
+      <button type="button" id="theme-btn" aria-pressed="false">Dark theme</button>
+      <button type="button" id="export-btn">Export</button>
+      <label class="file-btn">Import
+        <input type="file" id="import-input" accept="application/json">
+      </label>
+    </div>
+  </header>
+
+  <section class="return-note" id="return-note" hidden aria-labelledby="return-heading">
+    <h2 id="return-heading">Where you left off</h2>
+    <dl>
+      <dt>You were doing</dt>
+      <dd id="return-doing"></dd>
+      <dt>What is broken</dt>
+      <dd id="return-broken"></dd>
+      <dt>What is next</dt>
+      <dd id="return-next"></dd>
+    </dl>
+    <button type="button" id="dismiss-note-btn">Start working</button>
+  </section>
+
+  <section class="objective" aria-labelledby="objective-heading">
+    <div>
+      <h1 id="objective-heading">Name your objective</h1>
+      <p id="objective-deadline">No deadline set</p>
+    </div>
+    <div class="progress">
+      <label for="progress-bar">Progress</label>
+      <progress id="progress-bar" max="100" value="0"></progress>
+      <output id="progress-text">0%</output>
+    </div>
+    <button type="button" id="edit-objective-btn">Edit objective</button>
+  </section>
+
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button type="button" role="tab" id="tab-map" aria-controls="view-map" aria-selected="true">Map</button>
+    <button type="button" role="tab" id="tab-list" aria-controls="view-list" aria-selected="false">Task list</button>
+    <button type="button" role="tab" id="tab-timeline" aria-controls="view-timeline" aria-selected="false">Timeline</button>
+    <button type="button" role="tab" id="tab-notes" aria-controls="view-notes" aria-selected="false">Past notes</button>
+  </nav>
+
+  <main id="main" class="layout">
+    <aside class="sidebar">
+      <section class="best-move" aria-labelledby="best-heading">
+        <h2 id="best-heading">Best next move</h2>
+        <p id="best-title">Add a task to get a suggestion.</p>
+        <p id="best-reason"></p>
+        <button type="button" id="start-best-btn" disabled>Start this task</button>
+      </section>
+
+      <section class="quick-add" aria-labelledby="quick-heading">
+        <h2 id="quick-heading">Add a task</h2>
+        <form id="quick-add-form">
+          <label for="quick-title">Task name</label>
+          <input id="quick-title" type="text" required maxlength="80" autocomplete="off">
+          <label for="quick-effort">Days of work</label>
+          <input id="quick-effort" type="number" min="0.5" step="0.5" value="1">
+          <label for="quick-depends">Waits for</label>
+          <select id="quick-depends" multiple size="4"></select>
+          <button type="submit">Add task</button>
+        </form>
+      </section>
+
+      <section class="stats" aria-labelledby="stats-heading">
+        <h2 id="stats-heading">Status</h2>
+        <ul>
+          <li>Ready <strong id="stat-ready">0</strong></li>
+          <li>Blocked <strong id="stat-blocked">0</strong></li>
+          <li>In progress <strong id="stat-active">0</strong></li>
+          <li>Done <strong id="stat-done">0</strong></li>
+        </ul>
+      </section>
+    </aside>
+
+    <div class="views">
+      <section id="view-map" role="tabpanel" aria-labelledby="tab-map">
+        <div class="map-toolbar">
+          <button type="button" id="zoom-in-btn">Zoom in</button>
+          <button type="button" id="zoom-out-btn">Zoom out</button>
+          <button type="button" id="zoom-reset-btn">Reset view</button>
+          <button type="button" id="slip-btn" disabled>What if this slips?</button>
+          <label for="slip-days">Days late</label>
+          <input id="slip-days" type="number" min="1" value="3">
+        </div>
+        <svg id="map" aria-label="Task dependency map">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <path d="M0 0L10 5L0 10z"></path>
+            </marker>
+          </defs>
+          <g id="map-content"></g>
+        </svg>
+        <p id="slip-report" role="status"></p>
+      </section>
+
+      <section id="view-list" role="tabpanel" aria-labelledby="tab-list" hidden>
+        <div class="list-toolbar">
+          <label for="search-input">Search</label>
+          <input id="search-input" type="search">
+          <label for="filter-select">Show</label>
+          <select id="filter-select">
+            <option value="all">All tasks</option>
+            <option value="ready">Ready</option>
+            <option value="blocked">Blocked</option>
+            <option value="active">In progress</option>
+            <option value="done">Done</option>
+          </select>
+        </div>
+        <ul id="task-list" class="task-list"></ul>
+        <p id="list-empty">No tasks yet. Add one from the panel.</p>
+      </section>
+
+      <section id="view-timeline" role="tabpanel" aria-labelledby="tab-timeline" hidden>
+        <div id="timeline" class="timeline"></div>
+      </section>
+
+      <section id="view-notes" role="tabpanel" aria-labelledby="tab-notes" hidden>
+        <ol id="note-history" class="note-history"></ol>
+      </section>
+    </div>
+  </main>
+
+  <footer class="bottombar">
+    <p id="save-status" role="status">Saved in this browser</p>
+    <button type="button" id="stop-work-btn">Stop for today</button>
+  </footer>
+
+  <dialog id="task-dialog" aria-labelledby="task-dialog-heading">
+    <form method="dialog" id="task-form">
+      <h2 id="task-dialog-heading">Edit task</h2>
+      <label for="task-title">Task name</label>
+      <input id="task-title" required maxlength="80">
+      <label for="task-details">Details</label>
+      <textarea id="task-details" rows="4"></textarea>
+      <label for="task-status">Status</label>
+      <select id="task-status">
+        <option value="todo">To do</option>
+        <option value="active">In progress</option>
+        <option value="done">Done</option>
+      </select>
+      <label for="task-effort">Days of work</label>
+      <input id="task-effort" type="number" min="0.5" step="0.5">
+      <label for="task-due">Due date</label>
+      <input id="task-due" type="date">
+      <label for="task-depends">Waits for</label>
+      <select id="task-depends" multiple size="5"></select>
+      <div class="dialog-actions">
+        <button type="button" id="delete-task-btn">Delete task</button>
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button value="save">Save task</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="objective-dialog" aria-labelledby="objective-dialog-heading">
+    <form method="dialog" id="objective-form">
+      <h2 id="objective-dialog-heading">Your objective</h2>
+      <label for="objective-input">What are you trying to achieve?</label>
+      <input id="objective-input" required maxlength="100">
+      <label for="deadline-input">Deadline</label>
+      <input id="deadline-input" type="date">
+      <div class="dialog-actions">
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button value="save">Save objective</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="stop-dialog" aria-labelledby="stop-dialog-heading">
+    <form method="dialog" id="stop-form">
+      <h2 id="stop-dialog-heading">Leave a note for next time</h2>
+      <label for="note-doing">What were you doing?</label>
+      <textarea id="note-doing" rows="2" required></textarea>
+      <label for="note-broken">What is broken?</label>
+      <textarea id="note-broken" rows="2"></textarea>
+      <label for="note-next">What is next?</label>
+      <textarea id="note-next" rows="2" required></textarea>
+      <div class="dialog-actions">
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button value="save">Save note</button>
+      </div>
+    </form>
+  </dialog>
+
+  <noscript>Warboard needs JavaScript to run.</noscript>
+</body>
+</html>
