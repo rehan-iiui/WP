@@ -106,6 +106,7 @@ function fillOptions(select, tasks, selected = []) {
     option.selected = selected.includes(t.id);
     return option;
   }));
+  select.sync?.();
 }
 
 function renderList() {
@@ -900,5 +901,35 @@ criticalButton.addEventListener("click", () => {
   criticalButton.textContent = showCritical ? "Hide critical path" : "Show critical path";
   renderMap();
 });
+
+// ---------- "Waits for" as checkboxes ----------
+// The hidden select still holds the choice, so saving works as before
+function useCheckboxes(id) {
+  const select = $(id);
+  const list = el("div");
+  list.setAttribute("role", "group");
+  list.setAttribute("aria-label", "Waits for");
+  list.style.cssText = "display:flex;flex-direction:column;max-height:9rem;overflow:auto;" +
+    "border:1px solid var(--line);border-radius:4px;padding:0.4rem 0.6rem;background:var(--surface)";
+  select.after(list);
+  select.hidden = true;
+
+  select.sync = () => {
+    const rows = [...select.options].map((option) => {
+      const check = el("input");
+      check.type = "checkbox";
+      check.checked = option.selected;
+      check.style.width = "auto";
+      check.addEventListener("change", () => (option.selected = check.checked));
+      const row = el("label");
+      row.append(check, ` ${option.text}`);
+      return row;
+    });
+    list.replaceChildren(...(rows.length ? rows : [el("span", "No other tasks yet.", "badge")]));
+  };
+}
+
+useCheckboxes("quick-depends");
+useCheckboxes("task-depends");
 
 render();
